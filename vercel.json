@@ -3,6 +3,9 @@
   "framework": "vite",
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
+  "crons": [
+    { "path": "/api/keepalive", "schedule": "0 12 */2 * *" }
+  ],
   "rewrites": [
     { "source": "/", "destination": "/api/pagina" },
     { "source": "/index.html", "destination": "/api/pagina" },

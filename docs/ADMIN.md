@@ -23,13 +23,51 @@ Cotizador ──▶ api/consultas.js ──recalcula el precio y guarda──▶
 - **Consultas.** Antes de abrir WhatsApp, el cotizador manda la selección a `/api/consultas` sin esperar respuesta, así WhatsApp abre al instante. El servidor recalcula el precio con lo publicado (ignora el total que manda el navegador), arma el mensaje con un código de referencia (`N-XXXXXX`) que viaja en el WhatsApp y la guarda.
 - **Medición propia.** `/api/evento` registra visitas y clics en WhatsApp sin cookies y sin guardar la IP (solo un hash anónimo que cambia cada día).
 
+## Gestión del negocio: Agenda, Trabajos, Cobros y Finanzas
+
+Además de la web, el panel sirve para llevar el taller: turnos, trabajos, quién pagó y cuánto debe, gastos y resultado.
+
+```
+consulta del cotizador ─(Agendar turno)─▶ TURNO ──(Pasar a trabajo)──▶ TRABAJO
+                                             │                            │
+                                         seña (pago)  ── misma fila ──▶  pagos
+                                                                          │
+                                gastos ──────────────────────────────▶ FINANZAS
+```
+
+- **Cada dato se carga una vez.** Clientes y vehículos se reutilizan (el mismo teléfono en otro formato o la misma patente no crean duplicados). Los servicios no se copian a otra tabla: se eligen del catálogo de la web (Servicios y paquetes) y el turno guarda su id y su nombre.
+- **Turno ≠ trabajo.** Un turno es una reserva. Cuando el cliente trae el auto, *Pasar a trabajo* crea el trabajo con el mismo cliente, vehículo, servicio y precio, sin volver a cargarlos. También se pueden crear trabajos sin turno.
+- **La seña no se cuenta dos veces.** Un pago es una sola fila en `pagos`. Si se cobró como seña del turno, al pasar a trabajo esa misma fila queda asociada al trabajo: Finanzas la cuenta una vez, desde el día en que se cobró.
+- **Saldo y “Pagado” son automáticos.** Se calculan en la base (vista `trabajos_saldo`) a partir de lo acordado y de los pagos no anulados. El estado del trabajo (pendiente, en curso, finalizado, entregado) y el estado de cobro (sin pagos, parcial, pagado) son independientes: un auto puede estar entregado y con saldo.
+- **Reglas de cobro (en la base, no solo en la pantalla):** un turno o un presupuesto no son ingresos; un pago no puede superar el saldo; no se puede bajar el importe por debajo de lo cobrado; un pago registrado no se edita (se anula con motivo y queda en el historial); un trabajo o turno cancelado no acepta pagos nuevos. Nada se marca como cobrado solo: el administrador confirma que recibió el dinero (y, en transferencias, que está acreditada).
+- **Resultado del período = pagos recibidos − gastos pagados.** Los gastos pendientes se muestran aparte y no restan hasta que se marcan como pagados. Es el resultado de la caja registrada, no una ganancia contable.
+- **Agenda.** Vistas día, semana y mes; horarios libres según los días y franjas de atención, la cantidad de autos a la vez y los bloqueos (feriados, vacaciones). Si un turno queda fuera de horario, se superpone o cae en un bloqueo, la base no lo guarda hasta que el administrador lo confirma. La duración y el precio se sugieren al elegir el servicio (el precio con la misma fórmula del cotizador) y se pueden cambiar. Al reprogramar, el historial guarda de qué horario a qué horario se movió.
+- **Hora de Argentina.** Fechas y horas se guardan como `timestamptz` y se muestran en `America/Argentina/Buenos_Aires` (UTC−3 todo el año). Importes: `numeric(14,2)`; el navegador trabaja en centavos enteros y las sumas las hace la base.
+- **Dónde está cada cosa:** `supabase/migrations/20261125000001_gestion.sql` (tablas, reglas, funciones), `src/admin/gestion.js` y `gestion-ui.jsx` (utilidades y formularios compartidos), `src/admin/paginas/agenda.jsx`, `horarios.jsx`, `trabajos.jsx`, `clientes.jsx` y `finanzas.jsx`.
+
+### Activar la gestión en Supabase (una vez)
+
+Si la base ya tiene el panel instalado, solo hace falta la migración nueva:
+
+1. En Supabase → **SQL Editor** → **New query**, pegá entero [`supabase/migrations/20261125000001_gestion.sql`](../supabase/migrations/20261125000001_gestion.sql) y tocá **Run**. No borra ni modifica nada de lo existente y se puede volver a correr.
+2. Para comprobarlo, corré:
+   ```sql
+   select (select count(*) from public.agenda_config) as config,          -- 1
+          (select count(*) from information_schema.tables
+            where table_schema = 'public'
+              and table_name in ('clientes','vehiculos','turnos','trabajos','pagos','gastos','agenda_bloqueos','gestion_historial')) as tablas;  -- 8
+   ```
+3. Entrá al panel: Agenda, Trabajos y Finanzas aparecen en el menú. Revisá primero **Agenda → Horarios** (se cargan los mismos horarios que muestra la web).
+
+En una instalación nueva, `supabase/instalar.sql` ya la incluye.
+
 ## Seguridad
 
 | Quién | Puede |
 |---|---|
 | Público (clave *publishable*) | Leer el contenido **publicado**. Nada más. |
 | Usuario logueado que no está en `admins` | Lo mismo que el público. |
-| Admin (está en la tabla `admins`) | Leer y editar el borrador, publicar, ver versiones, ver y gestionar consultas (**solo estado y notas**: el precio y los datos del cliente no se pueden cambiar) y subir o borrar fotos del bucket `medios`. |
+| Admin (está en la tabla `admins`) | Leer y editar el borrador, publicar, ver versiones, ver y gestionar consultas (**solo estado y notas**: el precio y los datos del cliente no se pueden cambiar) y subir o borrar fotos del bucket `medios`. Todo lo de Agenda, Trabajos, Cobros y Finanzas (clientes, turnos, pagos, gastos): nadie más puede leerlo ni escribirlo. |
 | Servidor (clave *secret*, solo en `/api` y scripts) | Insertar consultas y eventos ya validados, leer lo publicado y dar de alta admins. |
 
 - RLS activo en todas las tablas, más permisos explícitos por rol (`20261124000003_permisos.sql`): los proyectos nuevos de Supabase no dan permisos automáticos.
@@ -86,6 +124,9 @@ En desarrollo, `/api/*` corre las mismas funciones que en Vercel (middleware en 
 1. En el proyecto de Vercel: **Settings → Environment Variables**, cargar `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY` y `SUPABASE_SECRET_KEY` (y opcionalmente `HUELLA_SAL`) para *Production* y *Preview*.
 2. Hacer push a la rama conectada. `vercel.json` ya configura el build, la función que arma `/` en cada visita, `/admin` y los encabezados de seguridad.
 3. Entrar a `https://TU-DOMINIO/admin/` con el usuario admin.
+4. Revisar **Settings → Cron Jobs**: tiene que figurar `/api/keepalive` cada 2 días. Evita que Supabase gratis pause el proyecto por 7 días sin actividad (ver el README). Opcional: definir `CRON_SECRET` (solo *Production*) para que esa ruta solo responda al cron.
+
+`SUPABASE_SECRET_KEY` (y `CRON_SECRET`) van **sin** prefijo `VITE_`: así nunca llegan al navegador. Marcalas como *Sensitive* en Vercel.
 
 Si las variables de Supabase faltan, la web pública sigue funcionando con `src/config/negocio.json`, y el panel muestra un aviso de configuración.
 
@@ -96,6 +137,16 @@ npm run dev                                  # en otra terminal
 node pruebas/supabase.mjs http://localhost:5173   # 40 pruebas contra Supabase real (RLS, login, fotos, consultas, publicar, vista previa)
 node pruebas/cotizador.mjs                   # todas las combinaciones del cotizador (3456 con el contenido de la demo)
 ```
+
+Sin tocar Supabase (base en memoria, se borra al cerrar):
+
+```bash
+npm run test:db      # 81 pruebas de Agenda, Trabajos, Cobros, Finanzas y seguridad (RLS) sobre todas las migraciones
+npm run dev:local    # el panel completo con una base local vacía: http://localhost:5196/admin/
+                     # usuario admin@local.test · contraseña noir-local-2026 (solo existe en ese modo)
+```
+
+`dev:local` sirve para probar el panel con datos inventados sin que lleguen a la base real: `pruebas/supabase-local.mjs` emula el login y las funciones de Supabase sobre la misma base de pruebas, con los mismos permisos y políticas RLS.
 
 `pruebas/supabase.mjs` necesita un admin de prueba en `.env.test` (`NOIR_TEST_EMAIL`, `NOIR_TEST_CLAVE`; el archivo está en `.gitignore`). Borra todo lo que crea y avisa si algo no se pudo borrar. Publica un cambio y lo revierte, así que el contenido publicado queda igual.
 

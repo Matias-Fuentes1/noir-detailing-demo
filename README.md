@@ -7,11 +7,19 @@ Una sola página, todo oscuro, en 10 bloques: hero que se "pule" con el mouse o 
 
 ## Panel de administración (v5)
 
-Desde **`/admin`** el dueño del local edita textos, fotos, servicios, precios del cotizador, promociones, datos de contacto y SEO, y atiende las consultas que llegan desde el cotizador. Los datos viven en **Supabase** (base de datos, login de administradores y fotos), y la web se arma en cada visita con lo publicado.
+Desde **`/admin`** el dueño del local edita textos, fotos, servicios, precios del cotizador, promociones, datos de contacto y SEO, y atiende las consultas que llegan desde el cotizador. También lleva el taller: **Agenda** de turnos con horarios disponibles, **Trabajos** con sus cobros (señas y pagos en efectivo o transferencia, saldo automático) y **Finanzas** (ingresos, gastos y resultado del período). Los datos viven en **Supabase** (base de datos, login de administradores y fotos), y la web se arma en cada visita con lo publicado.
 
 **Configuración, primer administrador y despliegue:** [docs/ADMIN.md](docs/ADMIN.md).
 
 Con Supabase configurado, `src/config/negocio.json` es solo el contenido inicial y el respaldo; lo que manda es lo que se publica desde el panel.
+
+### Supabase gratis se pausa por inactividad (y cómo lo evitamos)
+
+En el plan gratis, Supabase **pausa el proyecto después de 7 días sin actividad**. Pausado, el panel no puede conectarse (la web pública sigue andando con `negocio.json`).
+
+- **Keep-alive:** `vercel.json` define un **Vercel Cron** que llama a [`/api/keepalive`](api/keepalive.js) cada 2 días (`0 12 */2 * *`, 12:00 UTC). La ruta hace una consulta mínima (`select clave from contenido limit 1`) con `SUPABASE_SECRET_KEY`, que solo existe en el servidor, y no devuelve datos. Responde 200 si Supabase contestó y 503 si no (así el cron figura como fallido en Vercel → *Settings → Cron Jobs*). Si definís `CRON_SECRET` en Vercel, la ruta exige ese token, que Vercel manda solo.
+- **Si igual se pausó:** Supabase → el proyecto → **Restore** (tarda unos minutos; la URL y las claves no cambian).
+- **El panel no se cuelga:** si Supabase no responde, a los 7 segundos `/admin` muestra "No pudimos conectar con el servidor" con un botón **Reintentar**. Si el token guardado ya no sirve, cierra la sesión de ese navegador y vuelve al login.
 
 ## Cómo correrla
 

@@ -2,15 +2,18 @@ import { render } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import './admin.css';
 import { configurado, supabase, mensajeError } from './supabase.js';
-import { iniciarSesion, entrar, salir, useEstado, publicar, descartarBorrador, token, cargarContenido } from './store.js';
+import { iniciarSesion, entrar, salir, useEstado, publicar, descartarBorrador, token, cargarContenido, reintentarConexion } from './store.js';
 import { ProveedorToasts, Confirmaciones, Icono, Boton, Cargando, Aviso, Modal, Texto, useToast, confirmar, haceCuanto } from './ui.jsx';
 import { RUTAS, MENU } from './rutas.jsx';
 import { VistaPrevia } from './preview.jsx';
 
 // ---------------------------------------------------------------- router (por hash: /admin/#/servicios)
+// Devuelve la ruta (sin parámetros) y una clave con los parámetros: si cambian (ej.: un link a otro
+// día de la agenda estando en la agenda), la pantalla se vuelve a montar con los datos nuevos.
 function useRuta() {
   const leer = () => (location.hash.replace(/^#/, '') || '/').split('?')[0];
-  const [ruta, setRuta] = useState(leer);
+  const [ruta, setRutaInterna] = useState(() => ({ ruta: leer(), clave: location.hash }));
+  const setRuta = (r) => setRutaInterna({ ruta: r, clave: location.hash });
   useEffect(() => {
     let anterior = location.hash;
     const cambio = () => {
@@ -33,7 +36,7 @@ function useRuta() {
     addEventListener('hashchange', cambio);
     return () => removeEventListener('hashchange', cambio);
   }, []);
-  return ruta;
+  return [ruta.ruta, ruta.clave];
 }
 
 // ---------------------------------------------------------------- login
@@ -224,13 +227,30 @@ function Lateral({ ruta, abierto, onCerrar }) {
   );
 }
 
+// El servidor no respondió en 7 s al abrir el panel (ej.: Supabase pausado). Nunca un spinner infinito.
+function SinServidor({ mensaje }) {
+  const [reintentando, setReintentando] = useState(false);
+  return (
+    <div class="login">
+      <div class="login-caja">
+        <div class="login-marca"><span class="marca-logo">NOIR</span><span>Panel de administración</span></div>
+        <h1>Sin conexión con el servidor</h1>
+        <Aviso tono="error">{mensaje}</Aviso>
+        <Boton variante="primario" class="boton-ancho" cargando={reintentando} onClick={() => { setReintentando(true); reintentarConexion(); }}>Reintentar</Boton>
+      </div>
+      <p class="login-pie">Si sigue sin conectar, avisale a quien administra el sitio.</p>
+    </div>
+  );
+}
+
 function Panel() {
   const s = useEstado();
-  const ruta = useRuta();
+  const [ruta, claveRuta] = useRuta();
   const [menu, setMenu] = useState(false);
 
   if (ruta === '/nueva-clave') return <NuevaClave />;
   if (s.cargandoSesion) return <div class="pantalla-centro"><Cargando texto="Abriendo el panel…" /></div>;
+  if (s.errorConexion) return <SinServidor mensaje={s.errorConexion} />;
   if (!s.sesion || !s.esAdmin) return <Login />;
 
   const coincidencia = RUTAS.find((r) => r.patron.test(ruta));
@@ -253,7 +273,7 @@ function Panel() {
           ) : !s.borrador ? (
             <Cargando texto="Cargando el contenido…" />
           ) : Pagina ? (
-            <Pagina key={ruta} params={params} />
+            <Pagina key={claveRuta} params={params} />
           ) : (
             <Aviso tono="error" titulo="Esta pantalla no existe"><a href="#/">Volver al resumen</a></Aviso>
           )}

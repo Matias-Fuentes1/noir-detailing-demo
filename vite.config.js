@@ -54,7 +54,7 @@ function paginaDesdeContenido() {
       });
       server.middlewares.use(async (req, res, next) => {
         const ruta = req.url.split('?')[0];
-        const nombre = { '/api/consultas': 'consultas', '/api/evento': 'evento', '/api/preview': 'preview' }[ruta];
+        const nombre = { '/api/consultas': 'consultas', '/api/evento': 'evento', '/api/preview': 'preview', '/api/keepalive': 'keepalive' }[ruta];
         if (!nombre) return next();
         try {
           req.headers['x-forwarded-proto'] = 'http';
